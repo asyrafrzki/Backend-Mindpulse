@@ -119,32 +119,50 @@ const createJournal = async (req, res) => {
     );
 
     let burnoutResult = null;
+    let analysisError = null;
 
-    // Jika sudah ada 7 jurnal, kirim ke FastAPI untuk analisis burnout
     if (latestJournals.rows.length >= 7) {
-      const journalsPayload = latestJournals.rows.map(
-          ( item ) => ({
-            translated_text: item.translated_text,
-            label: item.label,
-          })
+      const journalsPayload = latestJournals.rows.map((item) => ({
+        translated_text: item.translated_text,
+        label: item.label,
+      }));
+
+      try {
+        burnoutResult = await analyzeBurnout(
+          userId,
+          journalsPayload
         );
 
-      burnoutResult = await analyzeBurnout(userId, journalsPayload);
+        await pool.query(
+          `INSERT INTO burnout_analysis
+          (user_id, emotional_state, ai_message)
+          VALUES ($1, $2, $3)`,
+          [
+            userId,
+            burnoutResult.state,
+            burnoutResult.message,
+          ]
+        );
+      } catch (error) {
+        console.error(
+          "BURNOUT ANALYSIS FAILED:",
+          error.response?.status || error.message
+        );
 
-      // Simpan hasil analisis burnout ke database
-      await pool.query(
-        `INSERT INTO burnout_analysis
-        (user_id, emotional_state, ai_message)
-        VALUES ($1, $2, $3)`,
-        [userId, burnoutResult.state, burnoutResult.message]
-      );
+        analysisError = "Analisis burnout belum berhasil.";
+        burnoutResult = null;
+      }
     }
 
-    res.status(201).json({
+    return res.status(201).json({
       status: "success",
       message: "Jurnal berhasil dibuat",
       data: insertJournal.rows[0],
       burnout_analysis: burnoutResult,
+      analysis_status: analysisError
+        ? "pending"
+        : "completed",
+      analysis_message: analysisError,
     });
 
   } catch (error) {
